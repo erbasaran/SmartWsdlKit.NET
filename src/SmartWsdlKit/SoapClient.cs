@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
@@ -8,6 +7,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 using System.Xml.Serialization;
+using Microsoft.Extensions.Logging;
+using SmartWsdlKit.Serialization;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("SmartWsdlKit.UnitTests")]
 
@@ -51,45 +52,13 @@ namespace SmartWsdlKit
 	public class SoapClient : IDisposable
 	{
 		private readonly bool _ownsHttpClient = true;
-
-		private class CachedProperty
-		{
-			public string Name { get; set; } = string.Empty;
-			public string XmlName { get; set; } = string.Empty;
-			public PropertyInfo PropertyInfo { get; set; } = null!;
-		}
-
-		private static readonly ConcurrentDictionary<Type, CachedProperty[]> PropertyInfoCache = new ConcurrentDictionary<Type, CachedProperty[]>();
-
-		private static CachedProperty[] GetCachedProperties(Type type)
-		{
-			return PropertyInfoCache.GetOrAdd(type, t =>
-			{
-				var props = t.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-				var list = new List<CachedProperty>();
-				foreach (var prop in props)
-				{
-					var xmlElAttr = prop.GetCustomAttribute<XmlElementAttribute>();
-					var elName = (xmlElAttr != null && !string.IsNullOrEmpty(xmlElAttr.ElementName))
-						? xmlElAttr.ElementName
-						: prop.Name;
-
-					list.Add(new CachedProperty
-					{
-						Name = prop.Name,
-						XmlName = elName,
-						PropertyInfo = prop
-					});
-				}
-				return list.ToArray();
-			});
-		}
-
 		private HttpClient _httpClient;
 		private readonly SoapClientOptions _options;
 		private readonly WsdlDocument? _wsdl;
+
 		private static readonly XNamespace Soap11Ns = "http://schemas.xmlsoap.org/soap/envelope/";
 		private static readonly XNamespace Soap12Ns = "http://www.w3.org/2003/05/soap-envelope";
+
 		private string? _basicAuthUsername;
 		private string? _basicAuthPassword;
 		private string? _bearerToken;
@@ -146,18 +115,27 @@ namespace SmartWsdlKit
 		public SoapClientOptions Options => _options;
 
 		/// <summary>
-		/// Initializes a new instance of the <see cref="SoapClient"/> class using a base URL.
+		/// Initializes a new instance of the <see cref="SoapClient"/> class using configuration options.
 		/// </summary>
 		public SoapClient(SoapClientOptions options)
 		{
 			_options = options ?? throw new ArgumentNullException(nameof(options));
 			_resilienceEngine = new SoapResilienceEngine(options.CircuitBreakerFailureThreshold, options.CircuitBreakerResetTimeout);
-			_httpClient = CreateHttpClient(options, null, null, null);
-			_ownsHttpClient = true;
+
+			if (_options.HttpClientFactory != null)
+			{
+				_httpClient = _options.HttpClientFactory.CreateClient(_options.HttpClientName ?? "SmartWsdlKit");
+				_ownsHttpClient = false;
+			}
+			else
+			{
+				_httpClient = CreateHttpClient(options, null, null, null);
+				_ownsHttpClient = true;
+			}
 		}
 
 		/// <summary>
-		/// Initializes a new instance of the <see cref="SoapClient"/> class using a pre-configured HttpClient and client options.
+		/// Initializes a new instance of the <see cref="SoapClient"/> class using a pre-configured HttpClient.
 		/// </summary>
 		public SoapClient(HttpClient httpClient, SoapClientOptions options)
 		{
@@ -179,17 +157,22 @@ namespace SmartWsdlKit
 				: new NetworkCredential(ntlmUsername, ntlmPassword, ntlmDomain);
 
 			_options.Credentials = creds;
-			_httpClient = CreateHttpClient(options, creds, null, null);
-			_ownsHttpClient = true;
+
+			if (_options.HttpClientFactory != null)
+			{
+				_httpClient = _options.HttpClientFactory.CreateClient(_options.HttpClientName ?? "SmartWsdlKit");
+				_ownsHttpClient = false;
+			}
+			else
+			{
+				_httpClient = CreateHttpClient(options, creds, null, null);
+				_ownsHttpClient = true;
+			}
 		}
 
-		private SoapClient(SoapClientOptions options, WsdlDocument wsdl)
+		private SoapClient(SoapClientOptions options, WsdlDocument wsdl) : this(options)
 		{
-			_options = options ?? throw new ArgumentNullException(nameof(options));
 			_wsdl = wsdl;
-			_resilienceEngine = new SoapResilienceEngine(options.CircuitBreakerFailureThreshold, options.CircuitBreakerResetTimeout);
-
-			// Resolve target base address from WSDL if not explicitly set
 			if (_options.BaseAddress == null && wsdl.Services.Count > 0 && wsdl.Services[0].Endpoints.Count > 0)
 			{
 				var address = wsdl.Services[0].Endpoints[0].Address;
@@ -198,9 +181,6 @@ namespace SmartWsdlKit
 					_options.BaseAddress = new Uri(address);
 				}
 			}
-
-			_httpClient = CreateHttpClient(_options, null, null, null);
-			_ownsHttpClient = true;
 		}
 
 		/// <summary>
@@ -213,11 +193,31 @@ namespace SmartWsdlKit
 		}
 
 		/// <summary>
+		/// Creates a SoapClient instance using a base URL string and an inline options configuration delegate.
+		/// </summary>
+		public static SoapClient Create(string baseAddress, Action<SoapClientOptions>? configure = null)
+		{
+			var options = new SoapClientOptions { BaseAddress = new Uri(baseAddress) };
+			configure?.Invoke(options);
+			return new SoapClient(options);
+		}
+
+		/// <summary>
+		/// Creates a SoapClient instance using an inline options configuration delegate.
+		/// </summary>
+		public static SoapClient Create(Action<SoapClientOptions> configure)
+		{
+			var options = new SoapClientOptions();
+			configure?.Invoke(options);
+			return new SoapClient(options);
+		}
+
+		/// <summary>
 		/// Creates a SoapClient dynamically by loading and parsing WSDL metadata asynchronously.
 		/// </summary>
-		public static async Task<SoapClient> FromWsdlAsync(string wsdlUrl, SoapClientOptions? options = null)
+		public static async Task<SoapClient> FromWsdlAsync(string wsdlUrl, SoapClientOptions? options = null, CancellationToken cancellationToken = default)
 		{
-			var wsdl = await WsdlDocument.LoadAsync(wsdlUrl).ConfigureAwait(false);
+			var wsdl = await WsdlDocument.LoadAsync(wsdlUrl, cancellationToken).ConfigureAwait(false);
 			return new SoapClient(options ?? new SoapClientOptions(), wsdl);
 		}
 
@@ -241,6 +241,7 @@ namespace SmartWsdlKit
 			}
 
 			var handler = new HttpClientHandler();
+			handler.MaxConnectionsPerServer = options.MaxConnectionsPerServer;
 
 			if (options.Proxy != null)
 			{
@@ -250,7 +251,11 @@ namespace SmartWsdlKit
 
 			handler.CookieContainer = options.Cookies;
 
-			if (options.ServerCertificateCustomValidationCallback != null)
+			if (options.BypassSslValidation)
+			{
+				handler.ServerCertificateCustomValidationCallback = (req, cert, chain, err) => true;
+			}
+			else if (options.ServerCertificateCustomValidationCallback != null)
 			{
 				handler.ServerCertificateCustomValidationCallback = options.ServerCertificateCustomValidationCallback;
 			}
@@ -275,6 +280,8 @@ namespace SmartWsdlKit
 				handler.Credentials = new NetworkCredential(basicUsername, basicPassword);
 			}
 
+			options.ConfigureHttpClientHandler?.Invoke(handler);
+
 			var client = new HttpClient(handler)
 			{
 				Timeout = options.Timeout
@@ -291,6 +298,8 @@ namespace SmartWsdlKit
 			{
 				client.DefaultRequestHeaders.TryAddWithoutValidation(kvp.Key, kvp.Value);
 			}
+
+			options.ConfigureHttpClient?.Invoke(client);
 
 			return client;
 		}
@@ -336,24 +345,23 @@ namespace SmartWsdlKit
 			return this;
 		}
 
-		private void RecreateHttpClient()
-		{
-			if (_ownsHttpClient)
-			{
-				_httpClient?.Dispose();
-			}
-			_httpClient = CreateHttpClient(_options, null, null, null);
-		}
-
 		/// <summary>
-		/// Configures NTLM authentication fluently.
+		/// Configures NTLM authentication credentials fluently.
 		/// </summary>
 		public SoapClient WithNtlmAuth(string username, string password, string? domain = null)
 		{
 			_options.Credentials = string.IsNullOrEmpty(domain)
 				? new NetworkCredential(username, password)
 				: new NetworkCredential(username, password, domain);
-			RecreateHttpClient();
+			return this;
+		}
+
+		/// <summary>
+		/// Configures the client to bypass SSL/TLS certificate validation (useful for self-signed certificates in test environments).
+		/// </summary>
+		public SoapClient WithBypassSsl(bool bypass = true)
+		{
+			_options.BypassSslValidation = bypass;
 			return this;
 		}
 
@@ -389,11 +397,22 @@ namespace SmartWsdlKit
 			List<SoapAttachment> attachments,
 			string? rawXmlOverride,
 			string? soapActionOverride,
+			SoapSerializationOptions serializationOptions,
 			CancellationToken cancellationToken)
 		{
 			return _resilienceEngine.ExecuteAsync(async () =>
 			{
-				return await ExecuteInternalAsync(operationName, metadata, parameters, customSoapHeaders, customHttpHeaders, attachments, rawXmlOverride, soapActionOverride, cancellationToken).ConfigureAwait(false);
+				return await ExecuteInternalAsync(
+					operationName,
+					metadata,
+					parameters,
+					customSoapHeaders,
+					customHttpHeaders,
+					attachments,
+					rawXmlOverride,
+					soapActionOverride,
+					serializationOptions,
+					cancellationToken).ConfigureAwait(false);
 			}, _options.RetryCount, _options.RetryDelay, _options.EnableResilience, cancellationToken);
 		}
 
@@ -406,14 +425,16 @@ namespace SmartWsdlKit
 			List<SoapAttachment> attachments,
 			string? rawXmlOverride,
 			string? soapActionOverride,
+			SoapSerializationOptions serializationOptions,
 			CancellationToken cancellationToken)
 		{
-			// Determine operation parameters
-			var targetNs = metadata?.InputElementNamespace ?? _wsdl?.TargetNamespace ?? "http://tempuri.org/";
-			var inputName = metadata?.InputElementName ?? operationName;
-			var soapAction = soapActionOverride ?? metadata?.SoapAction ?? string.Empty;
+			var targetNs = !string.IsNullOrEmpty(_options.TargetNamespace)
+				? _options.TargetNamespace
+				: metadata?.InputElementNamespace ?? _wsdl?.TargetNamespace ?? "http://tempuri.org/";
 
-			// Determine SOAP Version (fallback to 1.1 if not defined in WSDL metadata)
+			var inputName = serializationOptions.CustomChildElementName ?? metadata?.InputElementName ?? operationName;
+			var soapAction = soapActionOverride ?? _options.DefaultSoapAction ?? metadata?.SoapAction ?? string.Empty;
+
 			var soapVersion = SoapVersion.Soap11;
 			if (_wsdl != null && metadata != null)
 			{
@@ -424,18 +445,16 @@ namespace SmartWsdlKit
 				}
 			}
 
-			// Build SOAP Request Envelope
 			string requestXml;
 			if (!string.IsNullOrEmpty(rawXmlOverride))
 			{
-				requestXml = rawXmlOverride;
+				requestXml = rawXmlOverride!;
 			}
 			else
 			{
-				requestXml = BuildSoapEnvelope(inputName, targetNs, soapVersion, parameters, customSoapHeaders, attachments);
+				requestXml = BuildSoapEnvelope(inputName, targetNs ?? "http://tempuri.org/", soapVersion, parameters, customSoapHeaders, serializationOptions, attachments);
 			}
 
-			// Determine endpoint URL
 			var endpointUrl = _options.BaseAddress;
 			if (_wsdl != null && metadata != null)
 			{
@@ -455,7 +474,6 @@ namespace SmartWsdlKit
 				throw new InvalidOperationException("No BaseAddress or Service Endpoint Address found. Set BaseAddress in SoapClientOptions.");
 			}
 
-			// For API Key query parameters
 			if (!string.IsNullOrEmpty(_apiKeyName) && !string.IsNullOrEmpty(_apiKeyValue) && _apiKeyLocation == ApiKeyLocation.Query)
 			{
 				var builder = new UriBuilder(endpointUrl);
@@ -463,6 +481,8 @@ namespace SmartWsdlKit
 				builder.Query = string.IsNullOrEmpty(builder.Query) ? queryToAppend : builder.Query.Substring(1) + "&" + queryToAppend;
 				endpointUrl = builder.Uri;
 			}
+
+			_options.Logger?.LogInformation("Executing SOAP operation '{OperationName}' on endpoint '{EndpointUrl}'.", operationName, endpointUrl);
 
 			var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 			var requestHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -478,9 +498,13 @@ namespace SmartWsdlKit
 			HttpResponseMessage response = null!;
 			try
 			{
-				var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl);
+				var clientToUse = _httpClient;
+				if (_options.HttpClientFactory != null)
+				{
+					clientToUse = _options.HttpClientFactory.CreateClient(_options.HttpClientName ?? "SmartWsdlKit");
+				}
 
-				// Add body content with correct encoding and Content-Type
+				var request = new HttpRequestMessage(HttpMethod.Post, endpointUrl);
 				var mediaType = soapVersion == SoapVersion.Soap12 ? "application/soap+xml" : "text/xml";
 
 				HttpContent content;
@@ -496,15 +520,9 @@ namespace SmartWsdlKit
 					multipart.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("type", $"\"{rootMediaType}\""));
 					multipart.Headers.ContentType!.Parameters.Add(new NameValueHeaderValue("start", $"\"<{startContentId}>\""));
 
-					string xmlContentType;
-					if (_options.AttachmentMode == SoapAttachmentMode.Mtom)
-					{
-						xmlContentType = $"application/xop+xml; charset={_options.RequestEncoding.WebName}; type=\"{mediaType}\"";
-					}
-					else
-					{
-						xmlContentType = $"{mediaType}; charset={_options.RequestEncoding.WebName}";
-					}
+					string xmlContentType = _options.AttachmentMode == SoapAttachmentMode.Mtom
+						? $"application/xop+xml; charset={_options.RequestEncoding.WebName}; type=\"{mediaType}\""
+						: $"{mediaType}; charset={_options.RequestEncoding.WebName}";
 
 					var xmlContent = new StringContent(requestXml, _options.RequestEncoding);
 					xmlContent.Headers.ContentType = MediaTypeHeaderValue.Parse(xmlContentType);
@@ -542,13 +560,11 @@ namespace SmartWsdlKit
 
 				request.Content = content;
 
-				// Add headers
 				if (soapVersion == SoapVersion.Soap11 && !string.IsNullOrEmpty(soapAction))
 				{
 					request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{soapAction}\"");
 				}
 
-				// Authentications
 				if (!string.IsNullOrEmpty(_bearerToken))
 				{
 					request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _bearerToken);
@@ -564,64 +580,44 @@ namespace SmartWsdlKit
 					request.Headers.TryAddWithoutValidation(_apiKeyName, _apiKeyValue);
 				}
 
-				// Add per-request custom HTTP headers
 				foreach (var header in customHttpHeaders)
 				{
 					request.Headers.TryAddWithoutValidation(header.Key, header.Value);
 				}
 
-				// Capture request headers for diagnostics
 				if (_options.EnableDiagnostics)
 				{
-					foreach (var h in request.Headers)
-					{
-						requestHeaders[h.Key] = string.Join(", ", h.Value);
-					}
+					foreach (var h in request.Headers) requestHeaders[h.Key] = string.Join(", ", h.Value);
 					if (request.Content != null)
 					{
-						foreach (var h in request.Content.Headers)
-						{
-							requestHeaders[h.Key] = string.Join(", ", h.Value);
-						}
+						foreach (var h in request.Content.Headers) requestHeaders[h.Key] = string.Join(", ", h.Value);
 					}
 				}
 
-				response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+				response = await clientToUse.SendAsync(request, cancellationToken).ConfigureAwait(false);
 				responseStatusCode = (int)response.StatusCode;
 
-				// Capture response headers for diagnostics
 				if (_options.EnableDiagnostics)
 				{
-					foreach (var h in response.Headers)
-					{
-						responseHeaders[h.Key] = string.Join(", ", h.Value);
-					}
+					foreach (var h in response.Headers) responseHeaders[h.Key] = string.Join(", ", h.Value);
 					if (response.Content != null)
 					{
-						foreach (var h in response.Content.Headers)
-						{
-							responseHeaders[h.Key] = string.Join(", ", h.Value);
-						}
+						foreach (var h in response.Content.Headers) responseHeaders[h.Key] = string.Join(", ", h.Value);
 					}
 				}
 
-				// Read response content
-				var responseBytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
-
+				var responseBytes = response.Content != null
+					? await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false)
+					: Array.Empty<byte>();
 				var responseEncoding = _options.ResponseEncoding;
-				var contentTypeHeader = response.Content.Headers.ContentType;
+				var contentTypeHeader = response.Content?.Headers.ContentType;
 				if (contentTypeHeader != null && !string.IsNullOrEmpty(contentTypeHeader.CharSet))
 				{
-					try
-					{
-						responseEncoding = Encoding.GetEncoding(contentTypeHeader.CharSet);
-					}
-					catch { }
+					try { responseEncoding = Encoding.GetEncoding(contentTypeHeader.CharSet); } catch { }
 				}
 
 				responseXml = responseEncoding.GetString(responseBytes);
 
-				// Try to parse as XML envelope even if status code is not 200 or 500
 				XDocument respDoc;
 				try
 				{
@@ -631,12 +627,16 @@ namespace SmartWsdlKit
 				{
 					if (!response.IsSuccessStatusCode)
 					{
+						_options.Logger?.LogError("HTTP request failed with status code {StatusCode}. Non-XML response: {RawResponse}", response.StatusCode, responseXml);
 						throw new SoapException($"HTTP request failed with status code {response.StatusCode} and response is not valid XML. Raw response: {responseXml}", ex);
 					}
 					throw new WsdlParseException($"Failed to parse response XML: {ex.Message}. Raw response: {responseXml}", ex);
 				}
 
-				var envelopeNamespace = soapVersion == SoapVersion.Soap12 ? Soap12Ns : Soap11Ns;
+				var envelopeNamespace = !string.IsNullOrEmpty(_options.EnvelopeNamespace)
+					? XNamespace.Get(_options.EnvelopeNamespace)
+					: (soapVersion == SoapVersion.Soap12 ? Soap12Ns : Soap11Ns);
+
 				var bodyEl = respDoc.Root?.Element(envelopeNamespace + "Body");
 				if (bodyEl == null)
 				{
@@ -651,7 +651,6 @@ namespace SmartWsdlKit
 					}
 				}
 
-				// Check for SOAP Fault inside Body
 				var faultEl = bodyEl.Element(envelopeNamespace + "Fault") ??
 							  bodyEl.Elements().FirstOrDefault(e => e.Name.LocalName == "Fault");
 
@@ -689,6 +688,7 @@ namespace SmartWsdlKit
 						detailXmlStr = detailEl.ToString();
 					}
 
+					_options.Logger?.LogWarning("SOAP operation '{OperationName}' returned SOAP Fault. Code: {FaultCode}, String: {FaultString}.", operationName, faultCodeStr, faultStringStr);
 					throw new SoapFaultException(faultCodeStr, faultStringStr, faultActorStr, detailXmlStr);
 				}
 
@@ -698,6 +698,7 @@ namespace SmartWsdlKit
 				}
 
 				isSuccess = true;
+				_options.Logger?.LogInformation("SOAP operation '{OperationName}' executed successfully in {ExecutionTimeMs:F2} ms.", operationName, stopwatch.Elapsed.TotalMilliseconds);
 				return new SoapResponse(responseXml, bodyEl);
 			}
 			catch (SoapFaultException sfEx)
@@ -711,6 +712,7 @@ namespace SmartWsdlKit
 			catch (Exception ex)
 			{
 				exceptionMessage = ex.Message;
+				_options.Logger?.LogError(ex, "SOAP operation '{OperationName}' failed.", operationName);
 				throw;
 			}
 			finally
@@ -753,21 +755,31 @@ namespace SmartWsdlKit
 			SoapVersion soapVersion,
 			Dictionary<string, object?> parameters,
 			List<XElement> customSoapHeaders,
+			SoapSerializationOptions? serializationOptions = null,
 			List<SoapAttachment>? attachments = null)
 		{
-			XNamespace envNs = soapVersion == SoapVersion.Soap12 ? Soap12Ns : Soap11Ns;
+			serializationOptions ??= new SoapSerializationOptions
+			{
+				Mode = _options.SerializerMode,
+				SpecifiedHandling = _options.SpecifiedHandling,
+				SuppressAutoChildrenXmlNamespace = _options.SuppressAutoChildrenXmlNamespace
+			};
+
+			XNamespace envNs = !string.IsNullOrEmpty(_options.EnvelopeNamespace)
+				? XNamespace.Get(_options.EnvelopeNamespace)
+				: (soapVersion == SoapVersion.Soap12 ? Soap12Ns : Soap11Ns);
+
 			XNamespace tns = targetNamespace;
+			serializationOptions.TargetNamespace = tns;
 
 			var envelope = new XElement(envNs + "Envelope",
 				new XAttribute(XNamespace.Xmlns + (soapVersion == SoapVersion.Soap12 ? "soap12" : "soap"), envNs.NamespaceName),
 				new XAttribute(XNamespace.Xmlns + "tns", targetNamespace)
 			);
 
-			// Construct Headers
 			var header = new XElement(envNs + "Header");
 			var hasHeaders = false;
 
-			// WS-Security UsernameToken header
 			if (!string.IsNullOrEmpty(_wsSecurityUsername))
 			{
 				hasHeaders = true;
@@ -831,7 +843,6 @@ namespace SmartWsdlKit
 				header.Add(securityEl);
 			}
 
-			// Custom XML headers
 			foreach (var h in customSoapHeaders)
 			{
 				hasHeaders = true;
@@ -843,13 +854,12 @@ namespace SmartWsdlKit
 				envelope.Add(header);
 			}
 
-			// Construct Body
 			var body = new XElement(envNs + "Body");
 			var payload = new XElement(tns + operationName);
 
 			foreach (var param in parameters)
 			{
-				SerializeParameter(payload, param.Key, param.Value, tns, attachments);
+				SoapSerializer.SerializeParameter(payload, param.Key, param.Value, serializationOptions, attachments);
 			}
 
 			body.Add(payload);
@@ -858,143 +868,14 @@ namespace SmartWsdlKit
 			return envelope.ToString();
 		}
 
-		private void SerializeParameter(XElement parent, string key, object? value, XNamespace tns, List<SoapAttachment>? attachments)
-		{
-			if (value == null)
-			{
-				XNamespace xsi = "http://www.w3.org/2001/XMLSchema-instance";
-				var nilElement = new XElement(tns + key,
-					new XAttribute(xsi + "nil", "true"),
-					new XAttribute(XNamespace.Xmlns + "xsi", xsi.NamespaceName)
-				);
-				parent.Add(nilElement);
-				return;
-			}
-
-			if (value is SoapAttachment attachment)
-			{
-				if (attachments != null && !attachments.Exists(a => a.ContentId == attachment.ContentId))
-				{
-					attachments.Add(attachment);
-				}
-
-				if (_options.AttachmentMode == SoapAttachmentMode.Mtom)
-				{
-					XNamespace xop = "http://www.w3.org/2004/08/xop/include";
-					var includeEl = new XElement(xop + "Include",
-						new XAttribute("href", $"cid:{attachment.ContentId}"),
-						new XAttribute(XNamespace.Xmlns + "xop", xop.NamespaceName)
-					);
-					var el = new XElement(tns + key, includeEl);
-					parent.Add(el);
-				}
-				else
-				{
-					var el = new XElement(tns + key,
-						new XAttribute("href", $"cid:{attachment.ContentId}")
-					);
-					parent.Add(el);
-				}
-				return;
-			}
-
-			// If it's a Dictionary
-			if (value is IDictionary dictVal)
-			{
-				var complexEl = new XElement(tns + key);
-				foreach (DictionaryEntry entry in dictVal)
-				{
-					var propName = entry.Key.ToString() ?? string.Empty;
-					SerializeParameter(complexEl, propName, entry.Value, tns, attachments);
-				}
-				parent.Add(complexEl);
-				return;
-			}
-
-			// If list or array (excluding string and dictionary)
-			if (value is IEnumerable list && !(value is string))
-			{
-				foreach (var item in list)
-				{
-					if (item == null) continue;
-					SerializeParameter(parent, key, item, tns, attachments);
-				}
-				return;
-			}
-
-			// Object serialization
-			var type = value.GetType();
-			if (type.IsPrimitive || value is string || value is decimal || value is DateTime || value is DateTimeOffset || type.IsEnum)
-			{
-				var el = new XElement(tns + key, FormatPrimitiveValue(value));
-				parent.Add(el);
-			}
-			else
-			{
-				// Complex Object
-				var complexEl = new XElement(tns + key);
-				var cachedProps = GetCachedProperties(type);
-				foreach (var cachedProp in cachedProps)
-				{
-					var propVal = cachedProp.PropertyInfo.GetValue(value);
-					SerializeParameter(complexEl, cachedProp.XmlName, propVal, tns, attachments);
-				}
-				parent.Add(complexEl);
-			}
-		}
-
-		private string FormatPrimitiveValue(object value)
-		{
-			if (value is DateTime dt)
-			{
-				return dt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
-			}
-			if (value is DateTimeOffset dto)
-			{
-				return dto.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
-			}
-			if (value is decimal dec)
-			{
-				return dec.ToString(CultureInfo.InvariantCulture);
-			}
-			if (value is double dbl)
-			{
-				return dbl.ToString(CultureInfo.InvariantCulture);
-			}
-			if (value is float fl)
-			{
-				return fl.ToString(CultureInfo.InvariantCulture);
-			}
-			if (value is bool b)
-			{
-				return b ? "true" : "false";
-			}
-			if (value is Enum e)
-			{
-				var enumType = e.GetType();
-				var name = Enum.GetName(enumType, e);
-				if (name != null)
-				{
-					var field = enumType.GetField(name);
-					var attr = field?.GetCustomAttribute<XmlEnumAttribute>();
-					if (attr != null && !string.IsNullOrEmpty(attr.Name))
-					{
-						return attr.Name;
-					}
-				}
-				return e.ToString();
-			}
-			return Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
-		}
-
 		/// <summary>
-		/// Disposes internal HttpClient handler resources.
+		/// Disposes internal HttpClient resources.
 		/// </summary>
 		public void Dispose()
 		{
 			if (_ownsHttpClient)
 			{
-				_httpClient.Dispose();
+				_httpClient?.Dispose();
 			}
 		}
 	}
@@ -1014,15 +895,23 @@ namespace SmartWsdlKit
 		private string? _rawXmlOverride;
 		private string? _soapActionOverride;
 
+		private SoapSerializationOptions _serializationOptions;
+
 		internal SoapOperationBuilder(SoapClient client, string operationName, WsdlOperation? metadata)
 		{
 			_client = client;
 			_operationName = operationName;
 			_metadata = metadata;
+			_serializationOptions = new SoapSerializationOptions
+			{
+				Mode = client.Options.SerializerMode,
+				SpecifiedHandling = client.Options.SpecifiedHandling,
+				SuppressAutoChildrenXmlNamespace = client.Options.SuppressAutoChildrenXmlNamespace
+			};
 		}
 
 		/// <summary>
-		/// Adds a parameters to the SOAP request body.
+		/// Adds a parameter to the SOAP request body.
 		/// </summary>
 		public SoapOperationBuilder With(string name, object? value)
 		{
@@ -1031,7 +920,58 @@ namespace SmartWsdlKit
 		}
 
 		/// <summary>
-		/// Appends a custom XML header to the SOAP Header element.
+		/// Adds dynamic key-value parameters from a dictionary.
+		/// </summary>
+		public SoapOperationBuilder WithDynamicParameters(IDictionary<string, object?> parameters)
+		{
+			if (parameters != null)
+			{
+				foreach (var kvp in parameters)
+				{
+					_parameters[kvp.Key] = kvp.Value;
+				}
+			}
+			return this;
+		}
+
+		/// <summary>
+		/// Sets the serialization mode (StandardXml vs. DataContract) for this operation request.
+		/// </summary>
+		public SoapOperationBuilder WithSerializerMode(SoapSerializerMode mode)
+		{
+			_serializationOptions.Mode = mode;
+			return this;
+		}
+
+		/// <summary>
+		/// Sets how boolean *Specified properties are evaluated for this operation request.
+		/// </summary>
+		public SoapOperationBuilder WithSpecifiedHandling(SpecifiedModeHandling handling)
+		{
+			_serializationOptions.SpecifiedHandling = handling;
+			return this;
+		}
+
+		/// <summary>
+		/// Sets whether child element XML namespaces are suppressed (empty namespace).
+		/// </summary>
+		public SoapOperationBuilder WithSuppressAutoChildrenXmlNamespace(bool suppress = true)
+		{
+			_serializationOptions.SuppressAutoChildrenXmlNamespace = suppress;
+			return this;
+		}
+
+		/// <summary>
+		/// Overrides the root child element tag name.
+		/// </summary>
+		public SoapOperationBuilder WithChildElementName(string customChildName)
+		{
+			_serializationOptions.CustomChildElementName = customChildName;
+			return this;
+		}
+
+		/// <summary>
+		/// Appends a custom XML header element to the SOAP Header.
 		/// </summary>
 		public SoapOperationBuilder WithSoapHeader(XElement element)
 		{
@@ -1043,7 +983,7 @@ namespace SmartWsdlKit
 		}
 
 		/// <summary>
-		/// Appends a custom SOAP header element with a name and value (serialized in target namespace).
+		/// Appends a custom SOAP header element with a name and value.
 		/// </summary>
 		public SoapOperationBuilder WithSoapHeader(string name, object? value)
 		{
@@ -1160,6 +1100,7 @@ namespace SmartWsdlKit
 				_attachments,
 				_rawXmlOverride,
 				_soapActionOverride,
+				_serializationOptions,
 				cancellationToken
 			);
 		}
@@ -1181,6 +1122,24 @@ namespace SmartWsdlKit
 			if (type == null) throw new ArgumentNullException(nameof(type));
 			var response = await ExecuteAsync(cancellationToken).ConfigureAwait(false);
 			return response.As(type);
+		}
+
+		/// <summary>
+		/// Executes the SOAP request asynchronously and returns the response body serialized as a JSON string.
+		/// </summary>
+		public async Task<string> ExecuteJsonAsync(CancellationToken cancellationToken = default)
+		{
+			var response = await ExecuteAsync(cancellationToken).ConfigureAwait(false);
+			return response.AsJson();
+		}
+
+		/// <summary>
+		/// Executes the SOAP request asynchronously and returns the response body deserialized as a dictionary.
+		/// </summary>
+		public async Task<Dictionary<string, object?>> ExecuteDictionaryAsync(CancellationToken cancellationToken = default)
+		{
+			var response = await ExecuteAsync(cancellationToken).ConfigureAwait(false);
+			return response.ToDictionary();
 		}
 
 		/// <summary>
@@ -1354,7 +1313,6 @@ namespace SmartWsdlKit
 
 		private object? ParseValue(XElement element)
 		{
-			// If xsi:nil="true" is set
 			var xsiNil = element.Attribute(XNamespace.Get("http://www.w3.org/2001/XMLSchema-instance") + "nil")?.Value;
 			if (xsiNil == "true" || xsiNil == "1")
 			{
@@ -1366,7 +1324,6 @@ namespace SmartWsdlKit
 				return element.Value;
 			}
 
-			// If it's a list (multiple adjacent tags with the same local name)
 			var children = new List<XElement>(element.Elements());
 			if (children.Count > 1 && children.TrueForAll(c => c.Name == children[0].Name))
 			{
@@ -1378,7 +1335,6 @@ namespace SmartWsdlKit
 				return list;
 			}
 
-			// Convert to sub-dictionary
 			var subDict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
 			foreach (var child in element.Elements())
 			{

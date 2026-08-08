@@ -5,8 +5,19 @@ namespace SmartWsdlKit
 	/// </summary>
 	public enum CircuitState
 	{
+		/// <summary>
+		/// Normal operating state. Requests flow freely.
+		/// </summary>
 		Closed,
+
+		/// <summary>
+		/// Tripped state due to consecutive failures. Requests fail fast without hitting the remote endpoint.
+		/// </summary>
 		Open,
+
+		/// <summary>
+		/// Trial state after reset timeout. Limited requests are allowed to test remote service health.
+		/// </summary>
 		HalfOpen
 	}
 

@@ -43,10 +43,26 @@ namespace SmartWsdlKit
 		/// <summary>
 		/// Explores a WSDL address asynchronously and returns a metadata summary.
 		/// </summary>
-		public static async Task<WsdlServiceInfo> ExploreAsync(string url)
+		public static async Task<WsdlServiceInfo> ExploreAsync(string url, System.Threading.CancellationToken cancellationToken = default)
 		{
-			var wsdl = await WsdlDocument.LoadAsync(url).ConfigureAwait(false);
+			var wsdl = await WsdlDocument.LoadAsync(url, cancellationToken).ConfigureAwait(false);
 			return MapWsdlToInfo(wsdl);
+		}
+
+		/// <summary>
+		/// Generates a sample JSON request body template for a specified operation directly from a WSDL URI.
+		/// </summary>
+		public static Task<string> GenerateJsonRequestTemplateAsync(string wsdlUrl, string operationName, System.Threading.CancellationToken cancellationToken = default)
+		{
+			return SoapJsonTemplateGenerator.GenerateRequestJsonAsync(wsdlUrl, operationName, cancellationToken);
+		}
+
+		/// <summary>
+		/// Generates a sample JSON response body template for a specified operation directly from a WSDL URI.
+		/// </summary>
+		public static Task<string> GenerateJsonResponseTemplateAsync(string wsdlUrl, string operationName, System.Threading.CancellationToken cancellationToken = default)
+		{
+			return SoapJsonTemplateGenerator.GenerateResponseJsonAsync(wsdlUrl, operationName, cancellationToken);
 		}
 
 		private static WsdlServiceInfo MapWsdlToInfo(WsdlDocument wsdl)

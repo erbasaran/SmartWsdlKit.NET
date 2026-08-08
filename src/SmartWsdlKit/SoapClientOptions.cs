@@ -3,6 +3,8 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Microsoft.Extensions.Logging;
+using SmartWsdlKit.Serialization;
 
 namespace SmartWsdlKit
 {
@@ -23,7 +25,7 @@ namespace SmartWsdlKit
 	}
 
 	/// <summary>
-	/// Configuration options for the SoapClient.
+	/// Comprehensive configuration options for the SoapClient.
 	/// </summary>
 	public class SoapClientOptions
 	{
@@ -31,6 +33,36 @@ namespace SmartWsdlKit
 		/// Gets or sets the base endpoint address of the SOAP service.
 		/// </summary>
 		public Uri? BaseAddress { get; set; }
+
+		/// <summary>
+		/// Gets or sets the default HTTP SOAPAction header value.
+		/// </summary>
+		public string? DefaultSoapAction { get; set; }
+
+		/// <summary>
+		/// Gets or sets the default target XML namespace for operations and payloads.
+		/// </summary>
+		public string? TargetNamespace { get; set; }
+
+		/// <summary>
+		/// Gets or sets a custom SOAP Envelope namespace URI (overrides standard SOAP 1.1 / 1.2 envelope namespaces).
+		/// </summary>
+		public string? EnvelopeNamespace { get; set; }
+
+		/// <summary>
+		/// Gets or sets the XML serialization strategy (StandardXml vs. DataContract). Default is StandardXml.
+		/// </summary>
+		public SoapSerializerMode SerializerMode { get; set; } = SoapSerializerMode.StandardXml;
+
+		/// <summary>
+		/// Gets or sets how boolean *Specified properties are evaluated during payload generation. Default is HonorSpecifiedProperties.
+		/// </summary>
+		public SpecifiedModeHandling SpecifiedHandling { get; set; } = SpecifiedModeHandling.HonorSpecifiedProperties;
+
+		/// <summary>
+		/// Gets or sets whether auto-generated child XML nodes are stripped of explicit target namespaces (empty namespace).
+		/// </summary>
+		public bool SuppressAutoChildrenXmlNamespace { get; set; } = false;
 
 		/// <summary>
 		/// Gets or sets the HTTP request timeout. Default is 30 seconds.
@@ -60,7 +92,7 @@ namespace SmartWsdlKit
 		/// <summary>
 		/// Gets or sets the User-Agent header value.
 		/// </summary>
-		public string UserAgent { get; set; } = "SmartWsdlKit/1.0";
+		public string UserAgent { get; set; } = "SmartWsdlKit/1.0.3";
 
 		/// <summary>
 		/// Gets or sets custom HTTP request headers.
@@ -73,9 +105,29 @@ namespace SmartWsdlKit
 		public SslProtocols? SslProtocols { get; set; }
 
 		/// <summary>
+		/// Gets or sets whether SSL/TLS certificate validation is completely bypassed (useful for dev/test environments with self-signed certificates). Default is false.
+		/// </summary>
+		public bool BypassSslValidation { get; set; } = false;
+
+		/// <summary>
 		/// Gets or sets the callback to validate server certificates. Useful for bypassing validation in development environments.
 		/// </summary>
-		public Func<System.Net.Http.HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool>? ServerCertificateCustomValidationCallback { get; set; }
+		public Func<HttpRequestMessage, X509Certificate2?, X509Chain?, SslPolicyErrors, bool>? ServerCertificateCustomValidationCallback { get; set; }
+
+		/// <summary>
+		/// Gets or sets the maximum number of concurrent connections allowed per target host. Default is 1024.
+		/// </summary>
+		public int MaxConnectionsPerServer { get; set; } = 1024;
+
+		/// <summary>
+		/// Gets or sets a configuration delegate for modifying the underlying HttpClientHandler properties (e.g. Decompression, ClientCertificates, AllowAutoRedirect).
+		/// </summary>
+		public Action<HttpClientHandler>? ConfigureHttpClientHandler { get; set; }
+
+		/// <summary>
+		/// Gets or sets a configuration delegate for modifying the underlying HttpClient instance.
+		/// </summary>
+		public Action<HttpClient>? ConfigureHttpClient { get; set; }
 
 		/// <summary>
 		/// Gets or sets the character encoding for the request payload. Default is UTF-8.
@@ -90,7 +142,22 @@ namespace SmartWsdlKit
 		/// <summary>
 		/// Gets or sets a custom HttpMessageHandler for mock testing or specialized connection management.
 		/// </summary>
-		public System.Net.Http.HttpMessageHandler? BackchannelHandler { get; set; }
+		public HttpMessageHandler? BackchannelHandler { get; set; }
+
+		/// <summary>
+		/// Gets or sets an IHttpClientFactory instance for socket-safe HttpClient creation.
+		/// </summary>
+		public IHttpClientFactory? HttpClientFactory { get; set; }
+
+		/// <summary>
+		/// Gets or sets the named client identifier when resolving HttpClient from IHttpClientFactory.
+		/// </summary>
+		public string? HttpClientName { get; set; }
+
+		/// <summary>
+		/// Gets or sets an ILogger instance for structured logging output.
+		/// </summary>
+		public ILogger? Logger { get; set; }
 
 		/// <summary>
 		/// Gets or sets the attachment encoding mode (SwA or MTOM). Default is SwA.
@@ -119,7 +186,6 @@ namespace SmartWsdlKit
 
 		/// <summary>
 		/// Gets or sets the maximum number of diagnostics log entries to keep in memory. Default is 100.
-		/// Prevents memory leaks under high traffic when diagnostics are enabled.
 		/// </summary>
 		public int MaxDiagnosticsCount { get; set; } = 100;
 

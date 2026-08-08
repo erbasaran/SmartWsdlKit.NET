@@ -5,14 +5,8 @@
 		<GeneratePackageOnBuild>true</GeneratePackageOnBuild>
 		<AssemblyName>SmartWsdlKit</AssemblyName>
 		<PackageId>SmartWsdlKit</PackageId>
-		<Version>1.0.2</Version>
-		<Authors>Ramazan Erbasaran</Authors>
-		<Copyright>Copyright © 2026 Ramazan Erbasaran</Copyright>
 		<Description>SmartWsdlKit is a lightweight, high-performance, enterprise-grade WSDL and SOAP client toolkit for .NET. It eliminates the complexity of Visual Studio Connected Services, svcutil, and legacy WCF configs by providing a modern, developer-friendly fluent API. Supports SOAP 1.1/1.2, SwA/MTOM attachments, lightweight Polly-less retries and circuit breaker, diagnostics traffic inspector, WS-Security UsernameToken (plaintext/digest), NTLM, and WSDL to OpenAPI 3.x / JSON Schema conversion.</Description>
 		<PackageTags>wsdl;soap;client;soap11;soap12;xml;xsd;mtom;swa;resilience;retry;circuit-breaker;diagnostics;inspector;wcf;web-services;dotnet-standard;openapi;json-schema</PackageTags>
-		<PackageLicenseExpression>MIT</PackageLicenseExpression>
-		<PackageProjectUrl>https://github.com/erbasaran/SmartWsdlKit.NET</PackageProjectUrl>
-		<RepositoryUrl>https://github.com/erbasaran/SmartWsdlKit.NET</RepositoryUrl>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<PackageIcon>icon.png</PackageIcon>
 	</PropertyGroup>
@@ -24,6 +18,9 @@
 
 	<ItemGroup>
 		<PackageReference Include="System.Text.Json" />
+		<PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+		<PackageReference Include="Microsoft.Extensions.Http" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
 	</ItemGroup>
 
 </Project>

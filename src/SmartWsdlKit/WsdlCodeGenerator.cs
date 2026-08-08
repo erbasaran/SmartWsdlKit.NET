@@ -436,7 +436,7 @@ using SmartWsdlKit;");
 			var sb = new StringBuilder();
 			bool makeUpper = true;
 
-			foreach (char c in name)
+			foreach (char c in name!)
 			{
 				if (char.IsLetterOrDigit(c))
 				{

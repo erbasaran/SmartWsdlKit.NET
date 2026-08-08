@@ -354,7 +354,7 @@ namespace SmartWsdlKit
 		private static string SanitizeName(string? name)
 		{
 			if (string.IsNullOrEmpty(name)) return string.Empty;
-			return name.Replace(":", "_");
+			return name!.Replace(":", "_");
 		}
 	}
 }

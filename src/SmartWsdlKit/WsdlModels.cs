@@ -53,10 +53,44 @@ namespace SmartWsdlKit
 		/// <summary>
 		/// Loads a WSDL document asynchronously from a URI.
 		/// </summary>
-		public static System.Threading.Tasks.Task<WsdlDocument> LoadAsync(string url)
+		public static System.Threading.Tasks.Task<WsdlDocument> LoadAsync(string url, System.Threading.CancellationToken cancellationToken = default)
 		{
-			return WsdlParser.LoadAsync(url);
+			return WsdlParser.LoadAsync(url, cancellationToken);
 		}
+
+#if !SMARTWSDLKIT_SOURCEGEN
+		/// <summary>
+		/// Generates a sample JSON request body template for a specified operation.
+		/// </summary>
+		public string GenerateJsonRequestTemplate(string operationName)
+		{
+			return SoapJsonTemplateGenerator.GenerateRequestJson(this, operationName);
+		}
+
+		/// <summary>
+		/// Generates a sample JSON response body template for a specified operation.
+		/// </summary>
+		public string GenerateJsonResponseTemplate(string operationName)
+		{
+			return SoapJsonTemplateGenerator.GenerateResponseJson(this, operationName);
+		}
+
+		/// <summary>
+		/// Generates sample JSON request body templates for all operations in this WSDL.
+		/// </summary>
+		public Dictionary<string, string> GenerateAllJsonRequestTemplates()
+		{
+			return SoapJsonTemplateGenerator.GenerateAllRequestsJson(this);
+		}
+
+		/// <summary>
+		/// Generates sample JSON response body templates for all operations in this WSDL.
+		/// </summary>
+		public Dictionary<string, string> GenerateAllJsonResponseTemplates()
+		{
+			return SoapJsonTemplateGenerator.GenerateAllResponsesJson(this);
+		}
+#endif
 	}
 
 	/// <summary>
@@ -205,6 +239,11 @@ namespace SmartWsdlKit
 		public string? InputElementNamespace { get; internal set; }
 
 		/// <summary>
+		/// Gets the list of message parts defined for the input message.
+		/// </summary>
+		public IReadOnlyList<WsdlMessagePart> InputParts { get; internal set; } = Array.Empty<WsdlMessagePart>();
+
+		/// <summary>
 		/// Gets the output message name.
 		/// </summary>
 		public string? OutputMessageName { get; internal set; }
@@ -218,6 +257,11 @@ namespace SmartWsdlKit
 		/// Gets the target namespace of the output XML element.
 		/// </summary>
 		public string? OutputElementNamespace { get; internal set; }
+
+		/// <summary>
+		/// Gets the list of message parts defined for the output message.
+		/// </summary>
+		public IReadOnlyList<WsdlMessagePart> OutputParts { get; internal set; } = Array.Empty<WsdlMessagePart>();
 
 		/// <summary>
 		/// Gets the soapAction associated with this operation.
@@ -249,5 +293,26 @@ namespace SmartWsdlKit
 		/// Non-SOAP HTTP binding.
 		/// </summary>
 		Http
+	}
+
+	/// <summary>
+	/// Represents a message part in WSDL 1.1 or WSDL 2.0.
+	/// </summary>
+	public class WsdlMessagePart
+	{
+		/// <summary>
+		/// Gets the name of the message part.
+		/// </summary>
+		public string Name { get; internal set; } = string.Empty;
+
+		/// <summary>
+		/// Gets the element local name, if defined (element="...").
+		/// </summary>
+		public string? ElementName { get; internal set; }
+
+		/// <summary>
+		/// Gets the type local name, if defined (type="...").
+		/// </summary>
+		public string? TypeName { get; internal set; }
 	}
 }

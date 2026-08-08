@@ -5,15 +5,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    
-    <!-- NuGet Metadata -->
-    <Version>1.0.0</Version>
-    <Authors>SmartWsdlKit Authors</Authors>
-    <Company>SmartWsdlKit</Company>
-    <Description>A lightweight, high-performance, enterprise-grade WSDL and SOAP client toolkit for .NET. Eliminates Connected Services and svcutil.</Description>
+
+    <!-- Shared NuGet Metadata -->
+    <Version>1.0.3</Version>
+    <Authors>Ramazan Erbasaran</Authors>
+    <Copyright>Copyright © 2026 Ramazan Erbasaran</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/open-source/SmartWsdlKit</RepositoryUrl>
-    <PackageTags>wsdl soap client soap11 soap12 xml xsd web-services dotnet-standard source-generator openapi json-schema</PackageTags>
+    <PackageProjectUrl>https://github.com/erbasaran/SmartWsdlKit.NET</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/erbasaran/SmartWsdlKit.NET</RepositoryUrl>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <IncludeSymbols>true</IncludeSymbols>

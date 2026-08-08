@@ -5,473 +5,398 @@
 
 **SmartWsdlKit** is a lightweight, high-performance, enterprise-grade WSDL and SOAP client toolkit for .NET.
 
-It is designed from the ground up to eliminate the complexity of Visual Studio Connected Services, `svcutil`, and legacy SOAP integrations by providing a modern, developer-friendly, and async-first API.
+It is designed from the ground up to eliminate the complexity of Visual Studio Connected Services, `svcutil`, and legacy WCF configurations by providing a modern, developer-friendly, and async-first API.
 
-## Features
+---
 
-- **WSDL 1.1 & 2.0 Parsing:** Stream-based XML parsing of services, ports, bindings, operations, messages, and schemas.
-- **Dynamic SOAP Invocation:** Execute SOAP requests using a fluent builder API without compile-time proxy generation.
-- **Dynamic Object Casting:** Deserialize SOAP responses on-the-fly into strongly-typed POCOs using generic type parameters or runtime `Type` objects.
-- **SOAP Attachments:** Built-in support for **SOAP with Attachments (SwA)** and **Message Transmission Optimization Mechanism (MTOM)** with automatic parameter mapping.
-- **Lightweight Resilience Engine:** Polly-less, thread-safe Retry and Circuit Breaker policies to manage transient network/service failures.
-- **SOAP Traffic Inspector:** Enable diagnostics to capture request/response logs, HTTP/SOAP headers, execution timing, and SOAP Fault analyses.
-- **Robust Authentication:** Native support for Anonymous, Basic Auth, Bearer Token, API Key, NTLM, and **WS-Security UsernameToken** (Plaintext & Password Digest).
-- **Strongly-Typed Code Generation:** Generate C# POCOs, modern C# Records, interface contracts, and client wrappers on-the-fly.
-- **Roslyn Source Generators:** Optional compilation-time proxy generation to eliminate reflection overhead entirely.
-- **OpenAPI & JSON Schema Conversion:** Convert WSDL documents into OpenAPI 3.x specifications and XSD schemas to JSON schemas.
-- **Zero Third-Party Dependencies:** Relying strictly on .NET BCL types (`System.Xml`, `System.Xml.Linq`, `System.Net.Http`) for maximum performance and security compliance.
+## Features & Services At A Glance
+
+- **`SoapClient` & `SoapClientOptions`**: Modern, thread-safe, async-first SOAP client supporting full configuration inheritance (Envelope/Service namespaces, SOAPActions, Serializer modes, *Specified properties, Resilience, Diagnostics, Auth).
+- **`SoapOperationBuilder`**: Fluent request construction supporting parameters, dynamic dictionaries, custom SOAP headers, HTTP headers, attachments, raw XML bodies, JSON inputs, and multiple execution shortcuts (`ExecuteAsync<T>`, `ExecuteJsonAsync`, `ExecuteDictionaryAsync`).
+- **`SoapResponse`**: Flexible response wrapper allowing raw XML access, Body `XElement` extraction, generic type deserialization (`As<T>`), runtime type deserialization (`As(Type)`), JSON projection (`AsJson()`), and dictionary mapping (`ToDictionary()`).
+- **`DependencyInjection` (`AddSmartWsdlKit`, `AddSmartWsdlClient`)**: Native `IServiceCollection` extensions with `IHttpClientFactory` integration for socket safety and `ILogger` structured traffic logging.
+- **`SoapXmlJsonEngine`**: Allocation-optimized JSON-to-XML and XML-to-JSON stream and string transformation engine.
+- **`SoapRestBridge`**: API Gateway bridge engine enabling REST JSON endpoints to execute backend SOAP services seamlessly.
+- **`WsdlExplorer` & `WsdlDocument`**: Rapid high-level service metadata exploration and full stream-based WSDL 1.1/2.0 schema parsing.
+- **`WsdlAnalyzer`**: Automated WSDL schema complexity scoring and compatibility analysis.
+- **`WsdlCodeGenerator` & `OpenApiGenerator`**: On-the-fly C# DTO/Record proxy code generation and WSDL to OpenAPI 3.x specification conversion.
+- **`SoapResilienceEngine`**: Built-in, thread-safe Polly-less Retry and Circuit Breaker engine.
+- **Zero Third-Party Dependencies:** Relying exclusively on native .NET standard abstractions.
 
 ---
 
 ## Installation
 
-Add the core package to your project:
-
 ```shell
 dotnet add package SmartWsdlKit
 ```
 
-To enable compile-time generation, add the source generator package:
+---
 
-```shell
-dotnet add package SmartWsdlKit.SourceGenerators
+## Quick Start & Services Showcase
+
+### 1. Dependency Injection (`AddSmartWsdlKit`) & HttpClientFactory
+
+```csharp
+using SmartWsdlKit;
+using SmartWsdlKit.DependencyInjection;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Register SmartWsdlKit with IHttpClientFactory and ILogger integration
+builder.Services.AddSmartWsdlKit(options =>
+{
+    options.BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso");
+    options.SerializerMode = SoapSerializerMode.StandardXml;
+    options.EnableDiagnostics = true;
+});
+```
+
+Inject `SoapClient` into controllers or minimal API endpoints:
+
+```csharp
+app.MapGet("/api/capital/{isoCode}", async (string isoCode, SoapClient client, CancellationToken cancellationToken) =>
+{
+    // Execute and deserialize directly to dictionary
+    var dict = await client.Operation("CapitalCity")
+        .With("sCountryISOCode", isoCode)
+        .ExecuteDictionaryAsync(cancellationToken);
+
+    return Results.Ok(dict["CapitalCityResult"]);
+});
 ```
 
 ---
 
-## Quick Start
-
-### Loading & Exploring a WSDL
+### 2. Client Creation Pathways (`SoapClient.Create`)
 
 ```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-// Explore high-level service metadata quickly
-var info = await WsdlExplorer.ExploreAsync("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL");
-Console.WriteLine($"Service: {info.ServiceName}");
-Console.WriteLine($"Operations: {string.Join(", ", info.SupportedOperations)}");
-
-// Load and parse the full WSDL document
-var wsdl = await WsdlDocument.LoadAsync("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL");
-foreach (var op in wsdl.Operations)
+// Pathway A: Direct options instance
+using var client1 = new SoapClient(new SoapClientOptions
 {
-    Console.WriteLine($"Operation: {op.Name} | Action: {op.SoapAction}");
-}
+    BaseAddress = new Uri("http://service.local/soap")
+});
+
+// Pathway B: Fluent inline SoapClient.Create(...) factory
+using var client2 = SoapClient.Create("http://service.local/soap", options =>
+{
+    options.EnableDiagnostics = true;
+    options.SerializerMode = SoapSerializerMode.DataContract;
+});
+
+// Pathway C: Dynamic initialization from live WSDL metadata
+using var client3 = await SoapClient.FromWsdlAsync("http://service.local/service.wsdl");
 ```
 
 ---
 
-## SOAP Client Features
+### 3. Enterprise Serialization Modes & Specified Properties
 
-### Dynamic Invocation & Dictionaries
-
-Execute SOAP calls dynamically without generating proxy classes:
+#### DataContract Mode & *Specified Properties
 
 ```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-var options = new SoapClientOptions
+[DataContract(Namespace = "http://enterprise.org/contract")]
+public class CustomerRequest
 {
-    BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso"),
-    Timeout = TimeSpan.FromSeconds(30)
-};
+    [DataMember(Name = "CustomerId", Order = 1)]
+    public int Id { get; set; }
 
-using var client = new SoapClient(options);
+    [DataMember(Name = "CustomerName", Order = 2)]
+    public string Name { get; set; } = string.Empty;
 
-// Invoke operation dynamically
-var response = await client
-    .Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync();
+    [DataMember(Name = "Age", Order = 3, EmitDefaultValue = false)]
+    public int Age { get; set; }
 
-// Read fields directly using dictionary
-var resultDict = response.ToDictionary();
-Console.WriteLine($"Capital City: {resultDict["CapitalCityResult"]}"); // Outputs: Ankara
-```
-
-### JSON Support & Dynamic Invocation
-
-SmartWsdlKit provides first-class support for JSON structures. You can call SOAP operations using a JSON string or `JsonDocument` and fetch the SOAP response body directly as JSON:
-
-```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-// Call operation using a raw JSON string payload
-var response = await client
-    .Operation("CapitalCity")
-    .WithJson("{\"sCountryISOCode\":\"TR\"}")
-    .ExecuteAsync();
-
-// Read response body directly as a JSON string
-string jsonStr = response.AsJson();
-Console.WriteLine(jsonStr); // Outputs: {"CapitalCityResult":"Ankara"}
-```
-
-
-### Strongly-Typed Response Casting
-
-Annotate your target classes with standard C# `System.Xml.Serialization` attributes, and cast the response dynamically:
-
-#### 1. Generic Casting (`ExecuteAsync<T>`)
-
-```csharp
-using System;
-using System.Xml.Serialization;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-[XmlRoot(ElementName = "CapitalCityResponse", Namespace = "http://www.oorsprong.org/websamples.countryinfo")]
-public class CapitalCityResponse
-{
-    [XmlElement(ElementName = "CapitalCityResult")]
-    public string CapitalCityResult { get; set; } = string.Empty;
+    public bool AgeSpecified { get; set; } // When false, Age element is omitted
 }
 
-// Option A: Execute and cast directly using generic type parameters
-var capitalCity = await client
-    .Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync<CapitalCityResponse>();
-
-Console.WriteLine($"Capital City: {capitalCity.CapitalCityResult}"); // Outputs: Ankara
-
-// Option B: Get raw response first, then deserialize/cast as needed
-var response = await client
-    .Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync();
-
-CapitalCityResponse result = response.As<CapitalCityResponse>();
-Console.WriteLine($"Capital City: {result.CapitalCityResult}"); // Outputs: Ankara
+// Fluent invocation with DataContract mode & Specified handling
+var response = await client.Operation("ProcessCustomer")
+    .WithSerializerMode(SoapSerializerMode.DataContract)
+    .WithSpecifiedHandling(SpecifiedModeHandling.HonorSpecifiedProperties)
+    .With("customer", new CustomerRequest { Id = 101, Name = "Acme", AgeSpecified = false })
+    .ExecuteAsync(cancellationToken);
 ```
 
-#### 2. Runtime Type Parameter Casting (`ExecuteAsync(Type)`)
-
-If you don't know the type at compile-time or need dynamic runtime dispatch, pass a `System.Type` parameter:
+#### Namespace Suppression & Custom Root Tag Override
 
 ```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-Type targetType = typeof(CapitalCityResponse);
-
-// Option A: Execute and cast using runtime Type parameter
-object objResult = await client
-    .Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync(targetType);
-
-if (objResult is CapitalCityResponse capitalCity)
-{
-    Console.WriteLine($"Capital City: {capitalCity.CapitalCityResult}"); // Outputs: Ankara
-}
-
-// Option B: Deserialize raw response using Type parameter
-var response = await client
-    .Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync();
-
-object result = response.As(targetType);
+var response = await client.Operation("UpdateInventory")
+    .WithSoapAction("http://tempuri.org/UpdateInventory")
+    .WithChildElementName("CustomItemRequest")
+    .WithSuppressAutoChildrenXmlNamespace(true) // Strip child element target namespaces
+    .With("itemCode", "ITEM-99")
+    .ExecuteAsync(cancellationToken);
 ```
 
-### SOAP Attachments (SwA & MTOM)
+---
 
-SmartWsdlKit automatically detects parameters of type `SoapAttachment` and serializes them using the selected mode:
+### 4. Response Deserialization & Extraction Shortcuts
 
 ```csharp
-using System;
-using System.IO;
-using System.Threading.Tasks;
+// 1. Strongly-typed POCO deserialization (.ExecuteAsync<T>)
+CapitalCityResponse typedResp = await client.Operation("CapitalCity")
+    .With("sCountryISOCode", "TR")
+    .ExecuteAsync<CapitalCityResponse>(cancellationToken);
+
+// 2. Direct JSON string shortcut (.ExecuteJsonAsync)
+string jsonString = await client.Operation("CapitalCity")
+    .With("sCountryISOCode", "TR")
+    .ExecuteJsonAsync(cancellationToken);
+
+// 3. Direct Dictionary shortcut (.ExecuteDictionaryAsync)
+Dictionary<string, object?> dictMap = await client.Operation("CapitalCity")
+    .With("sCountryISOCode", "TR")
+    .ExecuteDictionaryAsync(cancellationToken);
+
+// 4. Raw SoapResponse object methods
+SoapResponse response = await client.Operation("CapitalCity")
+    .With("sCountryISOCode", "TR")
+    .ExecuteAsync(cancellationToken);
+
+string rawXml = response.RawXml;            // Full response SOAP XML string
+XElement bodyXml = response.Body;           // Body XElement
+CapitalCityResponse poco = response.As<CapitalCityResponse>(); // Generic cast
+object runtimeObj = response.As(typeof(CapitalCityResponse));  // Runtime Type cast
+string jsonBody = response.AsJson();        // JSON string
+```
+
+---
+
+### 5. XML-to-JSON Transformer Engine (`SoapXmlJsonEngine`) & Schema JSON Template Generator (`SoapJsonTemplateGenerator`)
+
+#### Extract Sample JSON Request & Response Body Templates directly from WSDL
+
+```csharp
 using SmartWsdlKit;
 
-var options = new SoapClientOptions
-{
-    BaseAddress = new Uri("http://mock-service.local/files"),
-    AttachmentMode = SoapAttachmentMode.Mtom // or SoapAttachmentMode.SwA
-};
-
-using var client = new SoapClient(options);
-
-// 1. Automatic mapping via parameters
-var attachment = new SoapAttachment(
-    contentId: "photo-attachment-1", 
-    data: new byte[] { 1, 2, 3, 4 }, // byte array representing file
-    contentType: "image/jpeg", 
-    fileName: "profile.jpg"
+// Option A: Extract JSON Request Body template from live WSDL URL
+string requestJson = await WsdlExplorer.GenerateJsonRequestTemplateAsync(
+    "http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL",
+    "CapitalCity"
 );
+// Output Request JSON Template:
+// {
+//   "sCountryISOCode": "string"
+// }
 
-var response = await client
-    .Operation("UploadUserProfile")
-    .With("Username", "john_doe")
-    .With("PhotoData", attachment) // Automatically serialized (xop:Include for MTOM, href/cid for SwA)
-    .ExecuteAsync();
+// Option B: Extract JSON Response Body template from live WSDL URL
+string responseJson = await WsdlExplorer.GenerateJsonResponseTemplateAsync(
+    "http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL",
+    "FullCountryInfo"
+);
+// Output Response JSON Template:
+// {
+//   "FullCountryInfoResult": {
+//     "sISOCode": "string",
+//     "sName": "string",
+//     "sCapitalCity": "string",
+//     "sPhoneCode": "string",
+//     "sContinentCode": "string",
+//     "sCurrencyISOCode": "string",
+//     "sCountryFlag": "string",
+//     "Languages": [
+//       {
+//         "sISOCode": "string",
+//         "sName": "string"
+//       }
+//     ]
+//   }
+// }
 
-// 2. Or add attachments explicitly to the request builder
-var responseExplicit = await client
-    .Operation("UploadRawFile")
-    .WithAttachment("file-1", new byte[] { 5, 6, 7, 8 }, "application/pdf", "doc.pdf")
-    .ExecuteAsync();
+// Option C: Extract Request & Response JSON templates for ALL operations from parsed WsdlDocument
+var wsdlDoc = await WsdlDocument.LoadAsync("http://service.local/service.wsdl");
+Dictionary<string, string> requestTemplates = wsdlDoc.GenerateAllJsonRequestTemplates();
+Dictionary<string, string> responseTemplates = wsdlDoc.GenerateAllJsonResponseTemplates();
 ```
 
-### Lightweight Resilience (Retry & Circuit Breaker)
-
-Configure thread-safe retries and circuit breaking without adding bulky dependencies like Polly:
+#### XML to JSON & JSON to XML String/Stream Transformations
 
 ```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
+using SmartWsdlKit.Transformers;
 
-var options = new SoapClientOptions
-{
-    BaseAddress = new Uri("http://invalid-nonexistent-soap-server.local/service.asmx"),
-    EnableResilience = true, // Turn on custom resilience engine
-    RetryCount = 3,          // Retry up to 3 times on transient failures
-    RetryDelay = TimeSpan.FromSeconds(1),
-    CircuitBreakerFailureThreshold = 5,              // Trip circuit on 5 consecutive failures
-    CircuitBreakerResetTimeout = TimeSpan.FromSeconds(30) // Wait 30s before Half-Open state
-};
+string xmlText = @"<Order xmlns=""http://tempuri.org/""><Id>500</Id><Amount>150.50</Amount></Order>";
 
-using var client = new SoapClient(options);
+// XML to JSON String Conversion
+string jsonText = SoapXmlJsonEngine.XmlToJsonString(xmlText, new SoapJsonOptions
+{
+    StripNamespaces = true,
+    InferTypes = true
+});
 
-try
+// JSON to XML String Conversion
+string xmlBack = SoapXmlJsonEngine.JsonToXmlString(jsonText, new SoapXmlOptions
 {
-    var response = await client.Operation("PerformTransaction")
-        .With("Amount", 150.00m)
-        .ExecuteAsync();
-}
-catch (CircuitBreakerOpenException cbEx)
-{
-    Console.WriteLine($"Fast-failed! Circuit is open: {cbEx.Message}");
-}
-catch (SoapException ex)
-{
-    Console.WriteLine($"Request failed: {ex.Message}");
-}
+    RootElementName = "OrderPayload",
+    TargetNamespace = "http://tempuri.org/"
+});
+
+// Async Stream-based Conversion (Gateway pipeline optimized)
+await SoapXmlJsonEngine.XmlToJsonStreamAsync(xmlInputStream, jsonOutputStream, cancellationToken: cancellationToken);
 ```
 
-### SOAP Traffic Diagnostics Inspector
+---
 
-Track and analyze SOAP requests, responses, HTTP/SOAP headers, timing statistics, and soap faults:
-
-```csharp
-using System;
-using System.Threading.Tasks;
-using SmartWsdlKit;
-
-var options = new SoapClientOptions
-{
-    BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso"),
-    EnableDiagnostics = true
-};
-
-using var client = new SoapClient(options);
-
-// Invoke your calls...
-var response = await client.Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .ExecuteAsync();
-
-// Inspect the traffic
-var diagnostic = client.GetLastDiagnostic();
-if (diagnostic != null)
-{
-    Console.WriteLine($"[Diagnostic Report - {diagnostic.OperationName}]");
-    Console.WriteLine($"Endpoint URL: {diagnostic.EndpointUrl}");
-    Console.WriteLine($"Status Code: {diagnostic.HttpStatusCode}");
-    Console.WriteLine($"Success: {diagnostic.IsSuccess}");
-    Console.WriteLine($"Execution Duration: {diagnostic.ExecutionTimeMs} ms");
-    Console.WriteLine($"Request SOAP XML: \n{diagnostic.RequestXml}");
-    Console.WriteLine($"Response SOAP XML: \n{diagnostic.ResponseXml}");
-
-    // Inspect HTTP Headers
-    foreach (var header in diagnostic.ResponseHeaders)
-    {
-        Console.WriteLine($"Header: {header.Key} = {header.Value}");
-    }
-}
-```
-
-### Custom HTTP & SOAP XML Headers
-
-You can customize both HTTP protocol headers and SOAP `<soap:Header>` elements dynamically on a per-request basis:
+### 6. SOAP-to-REST API Gateway Bridge (`SoapRestBridge`)
 
 ```csharp
-using System;
-using System.Xml.Linq;
-using System.Threading.Tasks;
-using SmartWsdlKit;
+using SmartWsdlKit.Bridge;
 
-var options = new SoapClientOptions
+app.MapPost("/api/gateway/{operationName}", async (string operationName, [FromBody] object jsonBody, SoapRestBridge bridge, CancellationToken cancellationToken) =>
 {
-    BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso")
-};
-
-using var client = new SoapClient(options);
-
-// 1. Custom HTTP Headers
-var responseHttp = await client.Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    .WithHttpHeader("X-Client-Id", "smart-client-99")
-    .WithHttpHeader("X-Custom-Auth", "token-xyz-123")
-    .ExecuteAsync();
-
-// 2. Custom SOAP XML Headers (placed inside <soap:Header>)
-var responseSoap = await client.Operation("CapitalCity")
-    .With("sCountryISOCode", "TR")
-    // A. With default target namespace mapping: <tns:ApiKey>123456</tns:ApiKey>
-    .WithSoapHeader("ApiKey", "123456")
+    string jsonString = System.Text.Json.JsonSerializer.Serialize(jsonBody);
     
-    // B. With custom namespace mapping: <ns:SessionId xmlns:ns="http://schemas.example.com">session-abc</ns:SessionId>
-    .WithSoapHeader("SessionId", "http://schemas.example.com", "session-abc")
+    // Bridges REST JSON request to backend SOAP service and projects response back to JSON
+    string jsonResponse = await bridge.ExecuteRestRequestAsync(operationName, jsonString, cancellationToken);
     
-    // C. With complex custom XML structure using XElement:
-    .WithSoapHeader(new XElement("UserInfo",
-        new XElement("UserId", "user-100"),
-        new XElement("UserRole", "Supervisor")
-    ))
-    .ExecuteAsync();
+    return Results.Content(jsonResponse, "application/json");
+});
 ```
 
-### Strongly-Typed Client Code Generation
+---
 
-Generate the C# DTO types and client wrapper from the WSDL first:
+### 7. WSDL Metadata Services (Explorer, Analyzer, CodeGen, OpenAPI)
 
 ```csharp
-using System.IO;
-using System.Threading.Tasks;
-using SmartWsdlKit;
+// 1. WsdlExplorer (Rapid high-level service metadata)
+var info = await WsdlExplorer.ExploreAsync("http://service.local/service.wsdl");
+Console.WriteLine($"Service: {info.ServiceName} | Operations: {string.Join(", ", info.SupportedOperations)}");
 
-// 1. Load WSDL
-var wsdl = await WsdlDocument.LoadAsync("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL");
+// 2. WsdlDocument & WsdlParser (Full schema parsing)
+var wsdlDoc = await WsdlDocument.LoadAsync("http://service.local/service.wsdl");
 
-// 2. Generate the C# DTO types and proxy client wrapper
-var csharpCode = WsdlCodeGenerator.Generate(wsdl, new CodeGeneratorOptions
+// 3. WsdlAnalyzer (Schema complexity scoring & warnings)
+var report = WsdlAnalyzer.Analyze(wsdlDoc);
+Console.WriteLine($"Complexity Score: {report.ComplexityScore} / 100");
+
+// 4. WsdlCodeGenerator (C# DTO proxy code generation)
+string csharpCode = WsdlCodeGenerator.Generate(wsdlDoc, new CodeGeneratorOptions
 {
-    Namespace = "MyService",
+    Namespace = "MyGeneratedProxy",
     GenerateRecords = true
 });
-File.WriteAllText("GeneratedClient.cs", csharpCode);
-```
 
-Then consume the generated client in your application:
-
-```csharp
-using System;
-using System.Threading.Tasks;
-using MyService;
-using SmartWsdlKit;
-
-class Program
-{
-    static async Task Main()
-    {
-        var options = new SoapClientOptions
-        {
-            BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso")
-        };
-
-        // Consume the generated client wrapper
-        using var client = new CountryInfoServiceSoapTypeClient(options);
-        
-        var request = new CapitalCityRequest { sCountryISOCode = "TR" };
-        var response = await client.CapitalCityAsync(request);
-
-        Console.WriteLine($"Capital Name: {response.CapitalCityResult}"); // Outputs: Ankara
-    }
-}
+// 5. OpenApiGenerator (WSDL to OpenAPI 3.0 conversion)
+string openApiSpecJson = OpenApiGenerator.Generate(wsdlDoc);
 ```
 
 ---
 
-## Authentication Configurations
-
-SmartWsdlKit provides clean and fluent configurations for securing your SOAP integrations:
+### 8. Authentication & Security Bindings
 
 ```csharp
-using System;
-using SmartWsdlKit;
-
-var options = new SoapClientOptions
-{
-    BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso")
-};
-
-using var client = new SoapClient(options);
-
 // 1. Basic Authentication
-client.WithBasicAuth("admin_user", "secure_password_123");
+client.WithBasicAuth("username", "password");
 
 // 2. Bearer Token
 client.WithBearerToken("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...");
 
-// 3. WS-Security UsernameToken (Plaintext)
-client.WithWsSecurity("WsdlUser", "SecretPassword123", WsSecurityPasswordType.Plaintext);
+// 3. API Key (Header or Query)
+client.WithApiKey("X-API-Key", "secret-key", ApiKeyLocation.Header);
 
-// 4. WS-Security UsernameToken (Password Digest with SHA1, Nonce, and Created timestamp)
+// 4. WS-Security UsernameToken (Plaintext or Password Digest with Nonce & Created timestamp)
 client.WithWsSecurity("WsdlUser", "SecretPassword123", WsSecurityPasswordType.PasswordDigest);
 
-// 5. API Key (Header or Query)
-client.WithApiKey("X-API-Key", "api-key-value-98765", ApiKeyLocation.Header);
-
-// 6. NTLM / Windows Authentication
-client.WithNtlmAuth("win_user", "win_pass", "my_domain");
+// 5. NTLM / Windows Authentication
+client.WithNtlmAuth("win_user", "win_pass", "domain");
 ```
 
 ---
 
-## OpenAPI & JSON Schema Generation
-
-Convert standard WSDL schemas into OpenAPI 3.0 specs to wrap SOAP endpoints behind API Gateways:
+### 9. SOAP Attachments (SwA & MTOM)
 
 ```csharp
-using System.IO;
-using System.Threading.Tasks;
-using SmartWsdlKit;
+var attachment = new SoapAttachment(
+    contentId: "file-01",
+    data: File.ReadAllBytes("contract.pdf"),
+    contentType: "application/pdf",
+    fileName: "contract.pdf"
+);
 
-var wsdl = await WsdlDocument.LoadAsync("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso?WSDL");
-
-var openApiJson = OpenApiGenerator.Generate(wsdl);
-File.WriteAllText("openapi-spec.json", openApiJson);
+var response = await client.Operation("UploadDocument")
+    .With("Document", attachment) // Serialized as xop:Include for MTOM or href/cid for SwA
+    .ExecuteAsync(cancellationToken);
 ```
 
 ---
 
-## Performance Notes & Best Practices
+## All Properties & Fluent Methods Reference
 
-1. **Reuse SoapClient & HttpClient Integration:** `SoapClient` supports dependency injection and connection pooling. Instead of creating short-lived clients, you can register `SoapClient` in your ASP.NET Core service container with standard `HttpClient` injection:
-   ```csharp
-   builder.Services.AddHttpClient<SoapClient>((httpClient, sp) =>
-   {
-       var options = new SoapClientOptions
-       {
-           BaseAddress = new Uri("http://webservices.oorsprong.org/websamples.countryinfo/CountryInfoService.wso"),
-           EnableDiagnostics = true,
-           MaxDiagnosticsCount = 50 // Rolling buffer limit to prevent memory leaks in production
-       };
-       return new SoapClient(httpClient, options);
-   });
-   ```
-2. **Pre-Compiled XmlSerializer Caching:** `SoapResponse.As<T>()` automatically caches the dynamically generated `XmlSerializer` instances. This prevents severe memory leaks (assemblies not garbage collected) and speeds up XML-to-POCO deserialization by avoiding runtime compilation on every response.
-3. **Property Reflection Cache:** SOAP parameters serialization is optimized using a thread-safe property cache to prevent reflection overhead during hot paths.
-4. **Culture Invariance:** SmartWsdlKit automatically formats parameters (like `decimal`, `double`, and `DateTime`) using `CultureInfo.InvariantCulture`. Avoid manual string formatting which might clash with localized system cultures (e.g. Turkish `İ/i` or European comma separators).
-5. **SOAP Fault Handling:** If the service returns a SOAP Fault, SmartWsdlKit parses the Fault information and throws a structured `SoapFaultException` containing the code, reason, and detail elements.
-6. **Non-200 Response Fallback:** If a SOAP endpoint returns a non-200 status code and the response is not valid XML (e.g. gateway HTML error pages), SmartWsdlKit extracts the raw HTML text as a backup plan and includes it inside the thrown `SoapException`.
+### `SoapClientOptions` Reference Table
+
+| Property | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `BaseAddress` | `Uri?` | `null` | Base endpoint URL of the target SOAP service. |
+| `DefaultSoapAction` | `string?` | `null` | Default HTTP SOAPAction header for operations. |
+| `TargetNamespace` | `string?` | `null` | Target URI namespace override for service operations. |
+| `EnvelopeNamespace` | `string?` | `null` | Custom SOAP Envelope namespace URI (overrides standard SOAP 1.1 / 1.2). |
+| `SerializerMode` | `SoapSerializerMode` | `StandardXml` | Serialization engine (`StandardXml` vs `DataContract`). |
+| `SpecifiedHandling` | `SpecifiedModeHandling` | `HonorSpecifiedProperties` | Controls evaluation of boolean `*Specified` properties. |
+| `SuppressAutoChildrenXmlNamespace` | `bool` | `false` | When true, strips explicit target namespaces from nested child elements. |
+| `Timeout` | `TimeSpan` | `30s` | HTTP request timeout duration. |
+| `RetryCount` | `int` | `0` | Number of retry attempts on transient failures. |
+| `RetryDelay` | `TimeSpan` | `2s` | Delay between retry attempts. |
+| `EnableResilience` | `bool` | `false` | Enables built-in Polly-less retry and circuit breaker engine. |
+| `CircuitBreakerFailureThreshold` | `int` | `5` | Failures threshold before tripping circuit breaker OPEN. |
+| `CircuitBreakerResetTimeout` | `TimeSpan` | `30s` | Duration circuit stays OPEN before moving to HALF-OPEN. |
+| `EnableDiagnostics` | `bool` | `false` | Enables in-memory traffic diagnostics inspector logging. |
+| `MaxDiagnosticsCount` | `int` | `100` | Rolling buffer limit for diagnostic log entries. |
+| `AttachmentMode` | `SoapAttachmentMode` | `SwA` | Attachment protocol (`SwA` vs `Mtom`). |
+| `HttpClientFactory` | `IHttpClientFactory?` | `null` | External `IHttpClientFactory` instance for socket safety. |
+| `HttpClientName` | `string?` | `"SmartWsdlKit"` | Named client identifier when resolving from `IHttpClientFactory`. |
+| `Logger` | `ILogger?` | `null` | `ILogger` instance for structured logging output. |
+| `Credentials` | `ICredentials?` | `null` | Network credentials for NTLM / Kerberos / Proxy auth. |
+| `Proxy` | `IWebProxy?` | `null` | Network HTTP proxy server configuration. |
+| `Cookies` | `CookieContainer` | `new()` | Cookie container for HTTP sessions. |
+| `UserAgent` | `string` | `"SmartWsdlKit/1.0.3"` | HTTP User-Agent header value. |
+| `CustomHeaders` | `Dictionary<string, string>` | `new()` | Custom HTTP headers applied to all client requests. |
+| `SslProtocols` | `SslProtocols?` | `null` | SSL/TLS protocol versions to enable. |
+| `BypassSslValidation` | `bool` | `false` | When true, completely bypasses SSL/TLS certificate validation. |
+| `ServerCertificateCustomValidationCallback` | `Func<...>?` | `null` | Custom SSL server certificate validation callback. |
+| `ConfigureHttpClientHandler` | `Action<HttpClientHandler>?` | `null` | Delegate for modifying HttpClientHandler properties (decompression, certs, redirect). |
+| `ConfigureHttpClient` | `Action<HttpClient>?` | `null` | Delegate for modifying HttpClient instance properties. |
+| `RequestEncoding` | `Encoding` | `UTF-8` | Character encoding for request payloads. |
+| `ResponseEncoding` | `Encoding` | `UTF-8` | Character encoding for response payloads. |
+| `BackchannelHandler` | `HttpMessageHandler?` | `null` | Custom `HttpMessageHandler` for mock testing or connection management. |
 
 ---
 
-## Troubleshooting
+### `WsdlExplorer` & `WsdlDocument` Schema Template Methods
 
-- **SocketException (No such host is known):** Verify that the `BaseAddress` in your `SoapClientOptions` is correct, or check if the target endpoint is reachable.
-- **WsdlParseException:** Ensure the WSDL URL is accessible and points to a valid WSDL 1.1 or 2.0 structure. Relative imports are resolved automatically, but require network/file permissions.
+| Method | Return Type | Description |
+| :--- | :--- | :--- |
+| `WsdlExplorer.GenerateJsonRequestTemplateAsync(url, op)` | `Task<string>` | Extracts sample JSON Request Body template for operation directly from WSDL URL. |
+| `WsdlExplorer.GenerateJsonResponseTemplateAsync(url, op)` | `Task<string>` | Extracts sample JSON Response Body template for operation directly from WSDL URL. |
+| `wsdlDoc.GenerateJsonRequestTemplate(op)` | `string` | Extracts sample JSON Request Body template for operation from parsed WsdlDocument. |
+| `wsdlDoc.GenerateJsonResponseTemplate(op)` | `string` | Extracts sample JSON Response Body template for operation from parsed WsdlDocument. |
+| `wsdlDoc.GenerateAllJsonRequestTemplates()` | `Dictionary<string, string>` | Extracts sample JSON Request Body templates for all operations in the WSDL. |
+| `wsdlDoc.GenerateAllJsonResponseTemplates()` | `Dictionary<string, string>` | Extracts sample JSON Response Body templates for all operations in the WSDL. |
+
+---
+
+### `SoapOperationBuilder` Fluent Methods Reference Table
+
+| Fluent Method | Return Type | Description |
+| :--- | :--- | :--- |
+| `.With(string name, object? value)` | `SoapOperationBuilder` | Adds a parameter to the SOAP request body. |
+| `.WithDynamicParameters(IDictionary<string, object?> dict)` | `SoapOperationBuilder` | Adds dynamic key-value parameters from a dictionary. |
+| `.WithSerializerMode(SoapSerializerMode mode)` | `SoapOperationBuilder` | Overrides serialization mode (`StandardXml` vs `DataContract`). |
+| `.WithSpecifiedHandling(SpecifiedModeHandling handling)` | `SoapOperationBuilder` | Overrides boolean `*Specified` property handling. |
+| `.WithSuppressAutoChildrenXmlNamespace(bool suppress)` | `SoapOperationBuilder` | Overrides child element namespace suppression switch. |
+| `.WithChildElementName(string customChildName)` | `SoapOperationBuilder` | Overrides root child element tag name. |
+| `.WithSoapAction(string soapAction)` | `SoapOperationBuilder` | Overrides HTTP SOAPAction header value. |
+| `.WithSoapHeader(XElement element)` | `SoapOperationBuilder` | Appends custom XML element into `<soap:Header>`. |
+| `.WithSoapHeader(string name, object? value)` | `SoapOperationBuilder` | Appends custom SOAP header in default target namespace. |
+| `.WithSoapHeader(string name, string ns, object? value)` | `SoapOperationBuilder` | Appends custom SOAP header in specified XML namespace. |
+| `.WithHttpHeader(string name, string value)` | `SoapOperationBuilder` | Adds custom HTTP header to this specific request. |
+| `.WithAttachment(string contentId, byte[] data, ...)` | `SoapOperationBuilder` | Adds MTOM/SwA attachment to the request. |
+| `.WithBody(string rawXml)` | `SoapOperationBuilder` | Overrides request SOAP body with raw XML string. |
+| `.WithJson(string json)` | `SoapOperationBuilder` | Adds body parameters from a JSON string. |
+| `.ExecuteAsync(CancellationToken cancellationToken)` | `Task<SoapResponse>` | Executes SOAP operation and returns `SoapResponse`. |
+| `.ExecuteAsync<T>(CancellationToken cancellationToken)` | `Task<T>` | Executes SOAP operation and deserializes directly to POCO `T`. |
+| `.ExecuteAsync(Type type, CancellationToken cancellationToken)` | `Task<object>` | Executes SOAP operation and deserializes directly to runtime `Type`. |
+| `.ExecuteJsonAsync(CancellationToken cancellationToken)` | `Task<string>` | Executes SOAP operation and returns response body as JSON string. |
+| `.ExecuteDictionaryAsync(CancellationToken cancellationToken)` | `Task<Dictionary<string, object?>>` | Executes SOAP operation and returns response body as dictionary. |
 
 ---
 

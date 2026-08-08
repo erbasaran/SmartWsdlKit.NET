@@ -29,7 +29,7 @@ namespace SmartWsdlKit
 		/// <summary>
 		/// Loads and parses a WSDL document asynchronously from a URI.
 		/// </summary>
-		public static async Task<WsdlDocument> LoadAsync(string url)
+		public static async Task<WsdlDocument> LoadAsync(string url, System.Threading.CancellationToken cancellationToken = default)
 		{
 			if (string.IsNullOrWhiteSpace(url))
 				throw new ArgumentException("URL or path cannot be null or empty", nameof(url));
@@ -43,7 +43,9 @@ namespace SmartWsdlKit
 			if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
 				url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
 			{
-				var content = await SharedHttpClient.GetStringAsync(url).ConfigureAwait(false);
+				var resp = await SharedHttpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+				resp.EnsureSuccessStatusCode();
+				var content = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
 				mainDoc = XDocument.Parse(content);
 				loadedUrls.Add(url);
 			}
@@ -59,7 +61,7 @@ namespace SmartWsdlKit
 			var imports = new List<string> { baseUri };
 
 			// Recursively load WSDL and Schema imports
-			await LoadImportsRecursiveAsync(mainDoc, baseUri, loadedUrls, schemas, imports).ConfigureAwait(false);
+			await LoadImportsRecursiveAsync(mainDoc, baseUri, loadedUrls, schemas, imports, cancellationToken).ConfigureAwait(false);
 
 			// Parse Schema Types declared directly inside WSDL
 			ParseInlineSchemas(mainDoc, schemas);
@@ -96,7 +98,8 @@ namespace SmartWsdlKit
 			string baseUri,
 			HashSet<string> loadedUrls,
 			XmlSchemaSet schemas,
-			List<string> imports)
+			List<string> imports,
+			CancellationToken cancellationToken = default)
 		{
 			if (doc.Root == null) return;
 
@@ -107,7 +110,7 @@ namespace SmartWsdlKit
 				var location = importEl.Attribute("location")?.Value;
 				if (string.IsNullOrEmpty(location)) continue;
 
-				var resolvedUrl = ResolveUrl(baseUri, location);
+				var resolvedUrl = ResolveUrl(baseUri, location!);
 				if (loadedUrls.Contains(resolvedUrl)) continue;
 
 				try
@@ -116,7 +119,9 @@ namespace SmartWsdlKit
 					if (resolvedUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
 						resolvedUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
 					{
-						var content = await SharedHttpClient.GetStringAsync(resolvedUrl).ConfigureAwait(false);
+						var resp = await SharedHttpClient.GetAsync(resolvedUrl, cancellationToken).ConfigureAwait(false);
+						resp.EnsureSuccessStatusCode();
+						var content = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
 						importDoc = XDocument.Parse(content);
 					}
 					else
@@ -153,7 +158,7 @@ namespace SmartWsdlKit
 						var schemaLocation = xsdImport.Attribute("schemaLocation")?.Value;
 						if (string.IsNullOrEmpty(schemaLocation)) continue;
 
-						var resolvedUrl = ResolveUrl(baseUri, schemaLocation);
+						var resolvedUrl = ResolveUrl(baseUri, schemaLocation!);
 						if (loadedUrls.Contains(resolvedUrl)) continue;
 
 						try
@@ -245,7 +250,7 @@ namespace SmartWsdlKit
 				var name = msgEl.Attribute("name")?.Value;
 				if (!string.IsNullOrEmpty(name))
 				{
-					messages[name] = msgEl;
+					messages[name!] = msgEl;
 				}
 			}
 
@@ -274,22 +279,33 @@ namespace SmartWsdlKit
 						var msgAttr = inputEl.Attribute("message")?.Value;
 						if (!string.IsNullOrEmpty(msgAttr))
 						{
-							var msgLocal = GetLocalName(msgAttr);
+							var msgLocal = GetLocalName(msgAttr!);
 							operation.InputMessageName = msgLocal;
 
-							// Resolve input element mapping from message part
+							// Resolve input element mapping from message parts
 							if (messages.TryGetValue(msgLocal, out var msgXml))
 							{
-								var partEl = msgXml.Elements().FirstOrDefault(e => e.Name.LocalName == "part");
-								if (partEl != null)
+								var parts = new List<WsdlMessagePart>();
+								foreach (var partEl in msgXml.Elements().Where(e => e.Name.LocalName == "part"))
 								{
+									var partName = partEl.Attribute("name")?.Value ?? string.Empty;
 									var elementAttr = partEl.Attribute("element")?.Value;
-									if (!string.IsNullOrEmpty(elementAttr))
+									var typeAttr = partEl.Attribute("type")?.Value;
+
+									parts.Add(new WsdlMessagePart
 									{
-										operation.InputElementName = GetLocalName(elementAttr);
-										operation.InputElementNamespace = ResolveNamespace(partEl, elementAttr);
+										Name = partName,
+										ElementName = !string.IsNullOrEmpty(elementAttr) ? GetLocalName(elementAttr!) : null,
+										TypeName = !string.IsNullOrEmpty(typeAttr) ? GetLocalName(typeAttr!) : null
+									});
+
+									if (operation.InputElementName == null && !string.IsNullOrEmpty(elementAttr))
+									{
+										operation.InputElementName = GetLocalName(elementAttr!);
+										operation.InputElementNamespace = ResolveNamespace(partEl, elementAttr!);
 									}
 								}
+								operation.InputParts = parts;
 							}
 						}
 					}
@@ -300,21 +316,32 @@ namespace SmartWsdlKit
 						var msgAttr = outputEl.Attribute("message")?.Value;
 						if (!string.IsNullOrEmpty(msgAttr))
 						{
-							var msgLocal = GetLocalName(msgAttr);
+							var msgLocal = GetLocalName(msgAttr!);
 							operation.OutputMessageName = msgLocal;
 
 							if (messages.TryGetValue(msgLocal, out var msgXml))
 							{
-								var partEl = msgXml.Elements().FirstOrDefault(e => e.Name.LocalName == "part");
-								if (partEl != null)
+								var parts = new List<WsdlMessagePart>();
+								foreach (var partEl in msgXml.Elements().Where(e => e.Name.LocalName == "part"))
 								{
+									var partName = partEl.Attribute("name")?.Value ?? string.Empty;
 									var elementAttr = partEl.Attribute("element")?.Value;
-									if (!string.IsNullOrEmpty(elementAttr))
+									var typeAttr = partEl.Attribute("type")?.Value;
+
+									parts.Add(new WsdlMessagePart
 									{
-										operation.OutputElementName = GetLocalName(elementAttr);
-										operation.OutputElementNamespace = ResolveNamespace(partEl, elementAttr);
+										Name = partName,
+										ElementName = !string.IsNullOrEmpty(elementAttr) ? GetLocalName(elementAttr!) : null,
+										TypeName = !string.IsNullOrEmpty(typeAttr) ? GetLocalName(typeAttr!) : null
+									});
+
+									if (operation.OutputElementName == null && !string.IsNullOrEmpty(elementAttr))
+									{
+										operation.OutputElementName = GetLocalName(elementAttr!);
+										operation.OutputElementNamespace = ResolveNamespace(partEl, elementAttr!);
 									}
 								}
+								operation.OutputParts = parts;
 							}
 						}
 					}
@@ -474,8 +501,8 @@ namespace SmartWsdlKit
 						var elementAttr = inputEl.Attribute("element")?.Value;
 						if (!string.IsNullOrEmpty(elementAttr))
 						{
-							operation.InputElementName = GetLocalName(elementAttr);
-							operation.InputElementNamespace = ResolveNamespace(inputEl, elementAttr);
+							operation.InputElementName = GetLocalName(elementAttr!);
+							operation.InputElementNamespace = ResolveNamespace(inputEl, elementAttr!);
 						}
 					}
 
@@ -485,8 +512,8 @@ namespace SmartWsdlKit
 						var elementAttr = outputEl.Attribute("element")?.Value;
 						if (!string.IsNullOrEmpty(elementAttr))
 						{
-							operation.OutputElementName = GetLocalName(elementAttr);
-							operation.OutputElementNamespace = ResolveNamespace(outputEl, elementAttr);
+							operation.OutputElementName = GetLocalName(elementAttr!);
+							operation.OutputElementNamespace = ResolveNamespace(outputEl, elementAttr!);
 						}
 					}
 
@@ -529,7 +556,7 @@ namespace SmartWsdlKit
 				{
 					var opName = bOpEl.Attribute("ref")?.Value;
 					if (string.IsNullOrEmpty(opName)) continue;
-					opName = GetLocalName(opName);
+					opName = GetLocalName(opName!);
 
 					var bOp = new WsdlBindingOperation { Name = opName };
 					bOp.SoapAction = bOpEl.Attribute(Wsoap20Ns + "action")?.Value ?? string.Empty;
