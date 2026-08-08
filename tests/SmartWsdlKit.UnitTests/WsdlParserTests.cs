@@ -2,9 +2,9 @@ using Xunit;
 
 namespace SmartWsdlKit.UnitTests
 {
-	public class WsdlParserTests
-	{
-		public static readonly string CalculatorWsdl = @"<?xml version=""1.0"" encoding=""utf-8""?>
+    public class WsdlParserTests
+    {
+        public static readonly string CalculatorWsdl = @"<?xml version=""1.0"" encoding=""utf-8""?>
 <wsdl:definitions xmlns:soap=""http://schemas.xmlsoap.org/wsdl/soap/"" xmlns:tns=""http://tempuri.org/"" xmlns:xsd=""http://www.w3.org/2001/XMLSchema"" xmlns:wsdl=""http://schemas.xmlsoap.org/wsdl/"" targetNamespace=""http://tempuri.org/"">
   <wsdl:types>
     <xsd:schema targetNamespace=""http://tempuri.org/"" elementFormDefault=""qualified"">
@@ -56,85 +56,85 @@ namespace SmartWsdlKit.UnitTests
   </wsdl:service>
 </wsdl:definitions>";
 
-		[Fact]
-		public async Task Parse_ValidWsdl_Succeeds()
-		{
-			// Arrange
-			var tempFile = Path.GetTempFileName() + ".wsdl";
-			await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
+        [Fact]
+        public async Task Parse_ValidWsdl_Succeeds()
+        {
+            // Arrange
+            var tempFile = Path.GetTempFileName() + ".wsdl";
+            await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
 
-			try
-			{
-				// Act
-				var wsdl = await WsdlDocument.LoadAsync(tempFile);
+            try
+            {
+                // Act
+                var wsdl = await WsdlDocument.LoadAsync(tempFile);
 
-				// Assert
-				Assert.NotNull(wsdl);
-				Assert.Equal("http://tempuri.org/", wsdl.TargetNamespace);
-				Assert.Single(wsdl.Services);
-				Assert.Equal("Calculator", wsdl.Services[0].Name);
-				Assert.Single(wsdl.Services[0].Endpoints);
-				Assert.Equal("http://www.dneonline.com/calculator.asmx", wsdl.Services[0].Endpoints[0].Address);
+                // Assert
+                Assert.NotNull(wsdl);
+                Assert.Equal("http://tempuri.org/", wsdl.TargetNamespace);
+                Assert.Single(wsdl.Services);
+                Assert.Equal("Calculator", wsdl.Services[0].Name);
+                Assert.Single(wsdl.Services[0].Endpoints);
+                Assert.Equal("http://www.dneonline.com/calculator.asmx", wsdl.Services[0].Endpoints[0].Address);
 
-				Assert.Single(wsdl.Interfaces);
-				Assert.Equal("CalculatorSoap", wsdl.Interfaces[0].Name);
+                Assert.Single(wsdl.Interfaces);
+                Assert.Equal("CalculatorSoap", wsdl.Interfaces[0].Name);
 
-				Assert.Single(wsdl.Operations);
-				var op = wsdl.Operations[0];
-				Assert.Equal("Add", op.Name);
-				Assert.Equal("http://tempuri.org/Add", op.SoapAction);
-				Assert.Equal("Add", op.InputElementName);
-				Assert.Equal("AddResponse", op.OutputElementName);
-			}
-			finally
-			{
-				if (File.Exists(tempFile)) File.Delete(tempFile);
-			}
-		}
+                Assert.Single(wsdl.Operations);
+                var op = wsdl.Operations[0];
+                Assert.Equal("Add", op.Name);
+                Assert.Equal("http://tempuri.org/Add", op.SoapAction);
+                Assert.Equal("Add", op.InputElementName);
+                Assert.Equal("AddResponse", op.OutputElementName);
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
 
-		[Fact]
-		public async Task Explorer_ValidWsdl_ReturnsServiceInfo()
-		{
-			var tempFile = Path.GetTempFileName() + ".wsdl";
-			await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
+        [Fact]
+        public async Task Explorer_ValidWsdl_ReturnsServiceInfo()
+        {
+            var tempFile = Path.GetTempFileName() + ".wsdl";
+            await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
 
-			try
-			{
-				var info = await WsdlExplorer.ExploreAsync(tempFile);
+            try
+            {
+                var info = await WsdlExplorer.ExploreAsync(tempFile);
 
-				Assert.NotNull(info);
-				Assert.Equal("Calculator", info.ServiceName);
-				Assert.Contains("http://www.dneonline.com/calculator.asmx", info.EndpointUrls);
-				Assert.Contains("Soap11", info.SoapVersions);
-				Assert.Contains("Add", info.SupportedOperations);
-			}
-			finally
-			{
-				if (File.Exists(tempFile)) File.Delete(tempFile);
-			}
-		}
+                Assert.NotNull(info);
+                Assert.Equal("Calculator", info.ServiceName);
+                Assert.Contains("http://www.dneonline.com/calculator.asmx", info.EndpointUrls);
+                Assert.Contains("Soap11", info.SoapVersions);
+                Assert.Contains("Add", info.SupportedOperations);
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
 
-		[Fact]
-		public async Task Analyzer_ValidWsdl_ReturnsCorrectReport()
-		{
-			var tempFile = Path.GetTempFileName() + ".wsdl";
-			await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
+        [Fact]
+        public async Task Analyzer_ValidWsdl_ReturnsCorrectReport()
+        {
+            var tempFile = Path.GetTempFileName() + ".wsdl";
+            await File.WriteAllTextAsync(tempFile, CalculatorWsdl);
 
-			try
-			{
-				var wsdl = await WsdlDocument.LoadAsync(tempFile);
-				var report = WsdlAnalyzer.Analyze(wsdl);
+            try
+            {
+                var wsdl = await WsdlDocument.LoadAsync(tempFile);
+                var report = WsdlAnalyzer.Analyze(wsdl);
 
-				Assert.NotNull(report);
-				Assert.Contains("Calculator", report.Services);
-				Assert.Contains("Add", report.Operations);
-				Assert.True(report.ComplexityScore > 0);
-				Assert.NotEmpty(report.Warnings); // HTTP endpoint warning
-			}
-			finally
-			{
-				if (File.Exists(tempFile)) File.Delete(tempFile);
-			}
-		}
-	}
+                Assert.NotNull(report);
+                Assert.Contains("Calculator", report.Services);
+                Assert.Contains("Add", report.Operations);
+                Assert.True(report.ComplexityScore > 0);
+                Assert.NotEmpty(report.Warnings); // HTTP endpoint warning
+            }
+            finally
+            {
+                if (File.Exists(tempFile)) File.Delete(tempFile);
+            }
+        }
+    }
 }
