@@ -162,7 +162,8 @@ namespace SmartWsdlKit.UnitTests
   </soap:Body>
 </soap:Envelope>";
             var doc = XDocument.Parse(xml);
-            var body = doc.Root.Element(XNamespace.Get("http://schemas.xmlsoap.org/soap/envelope/") + "Body");
+            var body = doc.Root?.Element(XNamespace.Get("http://schemas.xmlsoap.org/soap/envelope/") + "Body");
+            Assert.NotNull(body);
             var response = new SoapResponse(xml, body);
 
             // Act
